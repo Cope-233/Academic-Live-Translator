@@ -106,10 +106,10 @@ def test_mlx_whisper_model_repositories_are_mapped():
 
 def test_audio_source_options_follow_platform(monkeypatch):
     monkeypatch.setattr(main.sys, "platform", "darwin")
-    monkeypatch.setattr(main, "_sounddevice_available", lambda: False)
+    monkeypatch.setattr(main, "_macos_native_capture_ready", lambda: False)
     assert main.supported_audio_sources() == ["microphone", "browser_system", "browser_mix"]
 
-    monkeypatch.setattr(main, "_sounddevice_available", lambda: True)
+    monkeypatch.setattr(main, "_macos_native_capture_ready", lambda: True)
     assert main.supported_audio_sources() == [
         "microphone", "browser_system", "browser_mix", "native_system", "native_microphone"
     ]

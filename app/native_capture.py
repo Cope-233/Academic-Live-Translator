@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import platform
+import re
+import shutil
+import subprocess
+import tempfile
 import threading
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -18,16 +23,14 @@ def _require_windows_backend():
     return pyaudio
 
 
-def _require_macos_backend():
-    if platform.system() != "Darwin":
-        raise RuntimeError("Native macOS capture is available on macOS only. Use browser audio on this platform.")
-    try:
-        import sounddevice as sd
-    except Exception as exc:
+def _require_ffmpeg():
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
         raise RuntimeError(
-            "sounddevice is not installed. Re-run start_webui.sh or run: .venv/bin/pip install sounddevice"
-        ) from exc
-    return sd
+            "FFmpeg is required for macOS native capture. "
+            "Install FFmpeg (e.g. `brew install ffmpeg`) and ensure it is on PATH."
+        )
+    return ffmpeg
 
 
 # Virtual audio devices (BlackHole, Loopback, Soundflower, and app-installed
@@ -91,32 +94,70 @@ def _sorted_device_list(entries: list[dict]) -> list[dict]:
     return entries
 
 
+def _avfoundation_audio_devices() -> list[dict]:
+    """Parse `ffmpeg -f avfoundation -list_devices` into [{index, name}, ...].
+
+    AVFoundation keeps its own device index space, separate from CoreAudio,
+    and the order can change when the audio system reconfigures — so this is
+    parsed fresh at enumeration time and again at capture start.
+    """
+    ffmpeg = _require_ffmpeg()
+    proc = subprocess.run(
+        [ffmpeg, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+        capture_output=True, text=True, timeout=30,
+    )
+    output = f"{proc.stderr or ''}\n{proc.stdout or ''}"
+    devices: list[dict] = []
+    section = None
+    for line in output.splitlines():
+        stripped = line.strip()
+        if "AVFoundation video devices:" in stripped:
+            section = "video"
+            continue
+        if "AVFoundation audio devices:" in stripped:
+            section = "audio"
+            continue
+        if section != "audio":
+            continue
+        match = re.match(r"\[AVFoundation indev @ 0x[0-9a-fA-F]+\]\s+\[(\d+)\]\s+(.+)$", stripped)
+        if match:
+            devices.append({"index": int(match.group(1)), "name": match.group(2).strip()})
+    return devices
+
+
+def _coreaudio_default_input_name():
+    """Best-effort default-input device name (cosmetic ★ marker only)."""
+    try:
+        import sounddevice as sd  # optional; not a hard dependency
+
+        pair = sd.default.device
+        first = pair[0] if hasattr(pair, "__getitem__") else pair
+        if first is None or int(first) < 0:
+            return None
+        return str(sd.query_devices()[int(first)]["name"])
+    except Exception:
+        return None
+
+
 def _list_macos_devices() -> dict:
     try:
-        sd = _require_macos_backend()
-        devices = sd.query_devices()
-        try:
-            default_pair = sd.default.device
-            if default_pair is not None and hasattr(default_pair, "__getitem__"):
-                first = default_pair[0]
-            else:
-                first = default_pair
-            default_input = int(first) if first is not None else None
-        except Exception:
-            default_input = None
+        avf_devices = _avfoundation_audio_devices()
+        if not avf_devices:
+            raise RuntimeError("FFmpeg did not list any AVFoundation audio devices.")
+        default_name = _coreaudio_default_input_name()
 
         systems = []
         microphones = []
-        for index, device in enumerate(devices):
-            if int(device.get("max_input_channels", 0)) <= 0:
-                continue
+        for device in avf_devices:
             entry = {
-                "index": int(index),
-                "name": str(device.get("name", "")),
-                "sample_rate": int(round(float(device.get("default_samplerate") or 48000))),
-                "channels": int(device.get("max_input_channels", 1)),
-                "default": default_input is not None and int(index) == int(default_input),
-                "host_api": "CoreAudio",
+                "index": int(device["index"]),
+                "name": str(device["name"]),
+                # AVFoundation listings carry no format info; these placeholders
+                # are informational only — the UI picks devices by name/index.
+                "sample_rate": 48000,
+                "channels": 2,
+                "default": default_name is not None and str(device["name"]) == default_name,
+                "host_api": "AVFoundation",
             }
             if _is_virtual_input_device(entry["name"]):
                 systems.append(entry)
@@ -245,6 +286,7 @@ class NativeAudioCapture:
         self._stop = threading.Event()
         self._ready_event = threading.Event()
         self._thread = None
+        self._proc = None
         self.error = None
         self.info = None
 
@@ -263,6 +305,14 @@ class NativeAudioCapture:
 
     def stop(self):
         self._stop.set()
+        proc = self._proc
+        if proc is not None:
+            # Terminate immediately so a blocking pipe read unblocks with EOF.
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+            except Exception:
+                pass
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
 
@@ -327,48 +377,6 @@ class NativeAudioCapture:
             f"Tried {details}. Last error: {last_error}"
         )
 
-    def _open_stream_macos(self, sd, device):
-        shaped = {
-            "name": device.get("name", self.device_index),
-            "defaultSampleRate": device.get("default_samplerate") or 48000,
-            "maxInputChannels": device.get("max_input_channels") or 1,
-        }
-        last_error = None
-        attempted = []
-
-        for rate, channels in _capture_candidates(shaped, self.loopback):
-            attempted.append(f"{rate}Hz/{channels}ch")
-            stream = None
-            try:
-                frames = max(256, int(rate * 0.08))
-                stream = sd.RawInputStream(
-                    samplerate=rate,
-                    blocksize=frames,
-                    channels=channels,
-                    dtype="int16",
-                    device=int(self.device_index),
-                )
-                # The constructor can "succeed" while the IO is already dead
-                # (device locked into another format, driver conflict, or
-                # blocked audio access). Probe-read a few frames: a dead
-                # stream raises immediately; a live one returns data
-                # (silence is fine at this point).
-                stream.read(64)
-                return stream, rate, channels, frames
-            except Exception as exc:
-                last_error = exc
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except Exception:
-                        pass
-
-        details = ", ".join(attempted)
-        raise RuntimeError(
-            f"Unable to open a working input format for '{shaped['name']}'. "
-            f"Tried {details}. Last error: {last_error}"
-        )
-
     def _run(self):
         try:
             if platform.system() == "Darwin":
@@ -414,48 +422,69 @@ class NativeAudioCapture:
             self._signal_error()
 
     def _run_macos(self):
-        sd = _require_macos_backend()
-        devices = sd.query_devices()
-        if not (0 <= self.device_index < len(devices)):
-            raise RuntimeError(f"Audio device index {self.device_index} is not available on this Mac.")
+        """Capture macOS audio through FFmpeg/AVFoundation.
 
-        device = devices[self.device_index]
-        device_name = str(device.get("name", ""))
-        chunks = 0
-        stream, rate, channels, frames = self._open_stream_macos(sd, device)
+        PortAudio-based captures (sounddevice) were observed on recent macOS
+        releases to open a stream whose IO immediately stops ("Stream is
+        stopped", PaErrorCode -9983) even with microphone access granted,
+        while the AVFoundation path works reliably. FFmpeg is already a
+        project dependency for media-file transcription, so this adds no
+        new requirement. Output is piped as raw mono 16-bit 16 kHz PCM —
+        exactly the contract the ASR queue expects.
+        """
+        ffmpeg = _require_ffmpeg()
+        index = int(self.device_index)
+        errf = tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace")
+        cmd = [
+            ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-f", "avfoundation", "-i", f":{index}",
+            "-f", "s16le", "-ar", "16000", "-ac", "1", "pipe:1",
+        ]
+        proc = None
         try:
-            self.info = NativeCaptureInfo(
-                int(self.device_index),
-                device_name,
-                rate,
-                channels,
-            )
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf)
+            self._proc = proc
+
+            # Fail fast on a bad/renamed device index instead of hanging.
+            time.sleep(0.8)
+            if proc.poll() is not None:
+                errf.seek(0)
+                details = errf.read().strip()
+                raise RuntimeError(
+                    f"FFmpeg could not open AVFoundation audio device :{index}. {details}".strip()
+                )
+
+            self.info = NativeCaptureInfo(index, f"AVFoundation audio :{index}", 16000, 1)
             self._ready_event.set()
 
+            chunk = 16000 * 2 // 10  # 80 ms of mono 16-bit 16 kHz PCM
             while not self._stop.is_set():
-                raw, _overflowed = stream.read(frames)
-                chunks += 1
-                self._enqueue(pcm16_to_mono_16k(raw, channels, rate, 16000))
-        except Exception as exc:
-            if self._ready_event.is_set() and not self._stop.is_set():
-                if chunks == 0:
-                    # The stream opened but never delivered data. On macOS this
-                    # usually means microphone (audio capture) access was denied,
-                    # even for virtual devices such as BlackHole.
-                    raise RuntimeError(
-                        f"Audio input '{device_name}' stopped delivering data ({exc}). "
-                        "macOS requires microphone access for audio capture, including virtual devices: "
-                        "allow it in System Settings → Privacy & Security → Microphone for the app that "
-                        "runs ALT (e.g. Terminal), then start listening again."
-                    ) from exc
+                raw = proc.stdout.read(chunk)
+                if not raw:
+                    break  # encoder exited
+                self._enqueue(raw)
+
+            if not self._stop.is_set() and proc.poll() is not None:
+                errf.seek(0)
+                details = errf.read().strip()
                 raise RuntimeError(
-                    f"Audio input '{device_name}' was interrupted after {chunks} audio blocks ({exc}). "
-                    "The audio device was probably reconfigured while listening — for example the output "
-                    "device or a Multi-Output/Aggregate device changed. Click stop, then start listening again."
-                ) from exc
-            raise
+                    f"FFmpeg capture exited unexpectedly (code {proc.returncode}). {details}".strip()
+                )
         finally:
-            try:
-                stream.close()
-            except Exception:
-                pass
+            self._proc = None
+            if proc is not None:
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=2.0)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                except Exception:
+                    pass
+                try:
+                    if proc.stdout:
+                        proc.stdout.close()
+                except Exception:
+                    pass
+            errf.close()

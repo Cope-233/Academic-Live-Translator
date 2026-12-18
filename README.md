@@ -97,7 +97,7 @@ http://127.0.0.1:8765
 
 #### 捕捉 Zoom 等桌面应用的音频（macOS）
 
-浏览器无法直接捕捉其他应用的音频。macOS 上 ALT 通过免费虚拟声卡（如 [BlackHole](https://github.com/ExistentialAudio/BlackHole)）采集系统音频：
+浏览器无法直接捕捉其他应用的音频。macOS 上 ALT 通过 FFmpeg 的 AVFoundation 通路 + 免费虚拟声卡（如 [BlackHole](https://github.com/ExistentialAudio/BlackHole)）采集系统音频。原生采集依赖 `ffmpeg`（媒体文件转录同样需要它，请先确认 `ffmpeg -version` 可用）：
 
 1. 安装 BlackHole：`brew install --cask blackhole-2ch`。
 2. 打开「音频 MIDI 设置」→ 左下角 `+` →「创建多输出设备」，勾选「内置输出」和「BlackHole 2ch」，并为「内置输出」打开「漂移校正」。

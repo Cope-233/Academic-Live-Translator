@@ -99,7 +99,7 @@ If the launcher reports that Python is not running as `arm64`, install a native 
 
 #### Capturing audio from Zoom and other desktop apps (macOS)
 
-Browsers cannot capture audio from other applications directly. On macOS, ALT captures system audio through a free virtual audio device such as [BlackHole](https://github.com/ExistentialAudio/BlackHole):
+Browsers cannot capture audio from other applications directly. On macOS, ALT captures system audio through FFmpeg's AVFoundation path plus a free virtual audio device such as [BlackHole](https://github.com/ExistentialAudio/BlackHole). Native capture requires `ffmpeg` (already needed for media-file transcription — verify with `ffmpeg -version`):
 
 1. Install BlackHole: `brew install --cask blackhole-2ch`.
 2. Open **Audio MIDI Setup** → click `+` at the bottom left → **Create Multi-Output Device**, tick **Built-in Output** and **BlackHole 2ch**, and enable **Drift Correction** for Built-in Output.
