@@ -349,10 +349,11 @@ class NativeAudioCapture:
                     device=int(self.device_index),
                 )
                 # The constructor can "succeed" while the IO is already dead
-                # (device locked into another format by an aggregate/multi-output
-                # device, or audio access blocked). Only accept a live stream.
-                if not stream.active:
-                    raise RuntimeError("stream opened but is not active")
+                # (device locked into another format, driver conflict, or
+                # blocked audio access). Probe-read a few frames: a dead
+                # stream raises immediately; a live one returns data
+                # (silence is fine at this point).
+                stream.read(64)
                 return stream, rate, channels, frames
             except Exception as exc:
                 last_error = exc
