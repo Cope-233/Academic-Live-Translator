@@ -27,7 +27,7 @@ const I18N = {
     newSession:'+ 新建会话', liveTitle:'实时工作区', liveSubtitle:'课程、会议、访谈与线上活动共用一个实时双语工作区。',
     mediaTitle:'媒体工作区', mediaSubtitle:'处理已有音频和视频。', libraryTitle:'学术资料库', librarySubtitle:'搜索、打开或删除历史会话。',
     settingsTitle:'设置', settingsSubtitle:'配置界面语言、本地模型或 OpenAI-compatible 服务。',
-    audioSource:'音频来源', browserMicrophone:'浏览器麦克风', browserSystem:'浏览器标签页 / 屏幕音频', browserMix:'浏览器系统音频 + 麦克风', windowsSystem:'Windows 系统音频 (WASAPI)', windowsMic:'Windows 原生麦克风', device:'设备',
+    audioSource:'音频来源', browserMicrophone:'浏览器麦克风', browserSystem:'浏览器标签页 / 屏幕音频', browserMix:'浏览器系统音频 + 麦克风', windowsSystem:'Windows 系统音频 (WASAPI)', windowsMic:'Windows 原生麦克风', macSystem:'macOS 系统音频（虚拟声卡，如 BlackHole）', macMic:'macOS 麦克风', device:'设备',
     source:'源语言', target:'目标语言', auto:'自动', startListening:'开始监听', stopListening:'停止监听', original:'原文', waitingAudio:'等待音频输入…', translationHere:'译文将在这里出现…',
     academicNotes:'学术笔记', notePlaceholder:'研究想法、追问、待办…', note:'📝 笔记', important:'⭐ 重点', question:'❓ 问题', idea:'💡 想法', reference:'📚 文献', followUp:'⚠ 待跟进', saveNote:'保存笔记',
     mediaTranscription:'媒体转录', mediaDesc:'音频 / 视频 → ASR → 翻译 → 带时间戳会话。', sessionTitlePlaceholder:'会话标题', processMedia:'处理媒体', searchPlaceholder:'搜索转录、翻译或笔记', refresh:'刷新',
@@ -43,7 +43,7 @@ const I18N = {
     newSession:'+ New Session', liveTitle:'Live Workspace', liveSubtitle:'A shared bilingual workspace for classes, meetings, interviews and online events.',
     mediaTitle:'Media Workspace', mediaSubtitle:'Process existing audio and video.', libraryTitle:'Academic Library', librarySubtitle:'Search, open or delete previous sessions.',
     settingsTitle:'Settings', settingsSubtitle:'Configure interface language, local models or OpenAI-compatible services.',
-    audioSource:'Audio source', browserMicrophone:'Browser microphone', browserSystem:'Browser tab / screen audio', browserMix:'Browser system + microphone', windowsSystem:'Windows system audio (WASAPI)', windowsMic:'Windows native microphone', device:'Device',
+    audioSource:'Audio source', browserMicrophone:'Browser microphone', browserSystem:'Browser tab / screen audio', browserMix:'Browser system + microphone', windowsSystem:'Windows system audio (WASAPI)', windowsMic:'Windows native microphone', macSystem:'macOS system audio (virtual device, e.g. BlackHole)', macMic:'macOS microphone', device:'Device',
     source:'Source', target:'Target', auto:'Auto', startListening:'Start listening', stopListening:'Stop listening', original:'Original', waitingAudio:'Waiting for audio input…', translationHere:'Translation will appear here…',
     academicNotes:'Academic Notes', notePlaceholder:'Research ideas, questions, follow-ups…', note:'📝 Note', important:'⭐ Important', question:'❓ Question', idea:'💡 Idea', reference:'📚 Reference', followUp:'⚠ Follow up', saveNote:'Save note',
     mediaTranscription:'Media transcription', mediaDesc:'Audio / video → ASR → translation → timestamped session.', sessionTitlePlaceholder:'Session title', processMedia:'Process media', searchPlaceholder:'Search transcript, translation or notes', refresh:'Refresh',
@@ -178,6 +178,17 @@ function configureAudioSources(sources, selected){
   select.value=sources.includes(selected)?selected:'microphone';
 }
 
+function configureNativeLabels(platform){
+  const isMac=platform==='darwin';
+  const pairs=[['native_system',isMac?'macSystem':'windowsSystem'],['native_microphone',isMac?'macMic':'windowsMic']];
+  for(const [value,key] of pairs){
+    const option=document.querySelector(`#audioSource option[value="${value}"]`);
+    if(!option)continue;
+    option.dataset.i18n=key;
+    option.textContent=tr(key);
+  }
+}
+
 const TARGET_LANGUAGES = new Set(['Chinese','English','Japanese','Korean','French','German','Spanish','Arabic']);
 
 async function loadConfig(){
@@ -212,6 +223,7 @@ async function loadConfig(){
   $('saveAudio').value=String(c.capture.save_audio);
   $('audioFormat').value=c.capture.audio_format;
   configureAudioSources(capabilities.audio_sources||['microphone','browser_system','browser_mix'],c.capture.input_source);
+  configureNativeLabels(capabilities.platform);
   $('liveSourceLanguage').value=c.academic.source_language;
   $('liveTargetLanguage').value=target;
   $('uiLanguage').value=state.language;

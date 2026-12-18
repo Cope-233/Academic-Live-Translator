@@ -397,8 +397,8 @@
       const timeout = setTimeout(() => {
         fail(new Error(
           state.language === 'en'
-            ? 'Windows audio device did not open in time. Try another WASAPI device or check Windows audio settings.'
-            : 'Windows 原生音频设备未能及时打开。请尝试其他 WASAPI 设备，或检查 Windows 音频设置。'
+            ? 'Native audio device did not open in time. Try another device, or check your system audio settings (macOS system audio needs a virtual device such as BlackHole).'
+            : '原生音频设备未能及时打开。请尝试其他设备，或检查系统音频设置（macOS 系统音频需要 BlackHole 等虚拟声卡）。'
         ));
       }, nativeStartTimeoutMs);
 
@@ -433,16 +433,16 @@
 
       ws.onerror = () => fail(new Error(
         state.language === 'en'
-          ? 'Windows microphone WebSocket failed.'
-          : 'Windows 原生麦克风连接失败。'
+          ? 'Native audio WebSocket failed.'
+          : '原生音频连接失败。'
       ));
 
       ws.onclose = () => {
         if (!settled) {
           fail(new Error(
             state.language === 'en'
-              ? 'Windows audio capture closed before the device became ready.'
-              : 'Windows 原生音频设备就绪前，采集连接已关闭。'
+              ? 'Native audio capture closed before the device became ready.'
+              : '原生音频设备就绪前，采集连接已关闭。'
           ));
         }
       };

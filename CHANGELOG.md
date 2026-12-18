@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **macOS native audio capture**: system audio through virtual devices such as BlackHole (for Zoom, WebEx, browser lessons and other desktop apps) plus native microphone capture, reusing the existing native capture pipeline via CoreAudio (`sounddevice`).
+- The audio source selector now labels native sources per platform (Windows WASAPI vs. macOS virtual device), and native sources are offered on macOS when `sounddevice` is installed.
 - Windows first installation now downloads only the configured local Whisper model (`base` by default) instead of all five sizes.
 - Whisper models are installed on demand from the WebUI with installation status, background downloads, retry attempts, and Hugging Face cache reuse.
 - Model files are validated before being considered installed. Failed model downloads do not change the saved ASR selection.

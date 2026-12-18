@@ -10,3 +10,4 @@ mintrans==1.1.0
 py7zr>=0.22,<1; sys_platform == "win32"
 PyAudioWPatch==0.2.12.8; sys_platform == "win32"
 mlx-whisper>=0.4.3,<1; sys_platform == "darwin" and platform_machine == "arm64"
+sounddevice>=0.5,<1; sys_platform == "darwin"

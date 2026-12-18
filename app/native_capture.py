@@ -18,6 +18,47 @@ def _require_windows_backend():
     return pyaudio
 
 
+def _require_macos_backend():
+    if platform.system() != "Darwin":
+        raise RuntimeError("Native macOS capture is available on macOS only. Use browser audio on this platform.")
+    try:
+        import sounddevice as sd
+    except Exception as exc:
+        raise RuntimeError(
+            "sounddevice is not installed. Re-run start_webui.sh or run: .venv/bin/pip install sounddevice"
+        ) from exc
+    return sd
+
+
+# Virtual audio devices (BlackHole, Loopback, Soundflower, and app-installed
+# loopback drivers) mirror system/app audio into a capturable input stream.
+# This is how macOS captures audio from Zoom, WebEx, browsers and other apps.
+_VIRTUAL_DEVICE_MARKERS = (
+    "blackhole",
+    "loopback",
+    "soundflower",
+    "zoomaudio",
+    "zoom audio",
+    "itour",
+    "telestream",
+    "filmage",
+    "todesk",
+    "parrot",
+    "mstteams",
+    "teams audio",
+    "wemeet",
+    "wmaudio",
+    "vb-audio",
+    "jointplug",
+    "virtual",
+)
+
+
+def _is_virtual_input_device(name: str) -> bool:
+    lowered = str(name).lower()
+    return any(marker in lowered for marker in _VIRTUAL_DEVICE_MARKERS)
+
+
 def _unique_ints(values):
     out = []
     for value in values:
@@ -45,7 +86,56 @@ def _capture_candidates(device: dict, loopback: bool) -> list[tuple[int, int]]:
     return [(rate, channel_count) for rate in rates for channel_count in channels]
 
 
+def _sorted_device_list(entries: list[dict]) -> list[dict]:
+    entries.sort(key=lambda item: (not item["default"], item["name"].lower()))
+    return entries
+
+
+def _list_macos_devices() -> dict:
+    try:
+        sd = _require_macos_backend()
+        devices = sd.query_devices()
+        try:
+            default_pair = sd.default.device
+            if default_pair is not None and hasattr(default_pair, "__getitem__"):
+                first = default_pair[0]
+            else:
+                first = default_pair
+            default_input = int(first) if first is not None else None
+        except Exception:
+            default_input = None
+
+        systems = []
+        microphones = []
+        for index, device in enumerate(devices):
+            if int(device.get("max_input_channels", 0)) <= 0:
+                continue
+            entry = {
+                "index": int(index),
+                "name": str(device.get("name", "")),
+                "sample_rate": int(round(float(device.get("default_samplerate") or 48000))),
+                "channels": int(device.get("max_input_channels", 1)),
+                "default": default_input is not None and int(index) == int(default_input),
+                "host_api": "CoreAudio",
+            }
+            if _is_virtual_input_device(entry["name"]):
+                systems.append(entry)
+            else:
+                microphones.append(entry)
+
+        return {
+            "supported": True,
+            "platform": "Darwin",
+            "system": _sorted_device_list(systems),
+            "microphones": _sorted_device_list(microphones),
+        }
+    except Exception as exc:
+        return {"supported": False, "platform": "Darwin", "system": [], "microphones": [], "error": str(exc)}
+
+
 def list_native_devices() -> dict:
+    if platform.system() == "Darwin":
+        return _list_macos_devices()
     if platform.system() != "Windows":
         return {"supported": False, "platform": platform.system(), "system": [], "microphones": []}
 
@@ -94,8 +184,8 @@ def list_native_devices() -> dict:
                     }
                 )
 
-        systems.sort(key=lambda item: (not item["default"], item["name"].lower()))
-        microphones.sort(key=lambda item: (not item["default"], item["name"].lower()))
+        systems = _sorted_device_list(systems)
+        microphones = _sorted_device_list(microphones)
         return {"supported": True, "platform": "Windows", "system": systems, "microphones": microphones}
     except Exception as exc:
         return {
@@ -160,7 +250,7 @@ class NativeAudioCapture:
 
     def wait_until_ready(self, timeout: float = 5.0):
         if not self._ready_event.wait(timeout):
-            raise TimeoutError(f"Timed out opening WASAPI input device {self.device_index}.")
+            raise TimeoutError(f"Timed out opening audio input device {self.device_index}.")
         if self.error:
             raise RuntimeError(self.error)
         return self.info
@@ -168,7 +258,7 @@ class NativeAudioCapture:
     def start(self):
         if self._thread and self._thread.is_alive():
             return
-        self._thread = threading.Thread(target=self._run, name="ALT-WASAPI", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="ALT-NativeCapture", daemon=True)
         self._thread.start()
 
     def stop(self):
@@ -237,7 +327,48 @@ class NativeAudioCapture:
             f"Tried {details}. Last error: {last_error}"
         )
 
+    def _open_stream_macos(self, sd, device):
+        shaped = {
+            "name": device.get("name", self.device_index),
+            "defaultSampleRate": device.get("default_samplerate") or 48000,
+            "maxInputChannels": device.get("max_input_channels") or 1,
+        }
+        last_error = None
+        attempted = []
+
+        for rate, channels in _capture_candidates(shaped, self.loopback):
+            attempted.append(f"{rate}Hz/{channels}ch")
+            try:
+                frames = max(256, int(rate * 0.08))
+                stream = sd.RawInputStream(
+                    samplerate=rate,
+                    blocksize=frames,
+                    channels=channels,
+                    dtype="int16",
+                    device=int(self.device_index),
+                )
+                return stream, rate, channels, frames
+            except Exception as exc:
+                last_error = exc
+
+        details = ", ".join(attempted)
+        raise RuntimeError(
+            f"Unable to open input '{shaped['name']}'. "
+            f"Tried {details}. Last error: {last_error}"
+        )
+
     def _run(self):
+        try:
+            if platform.system() == "Darwin":
+                self._run_macos()
+            else:
+                self._run_windows()
+        except Exception as exc:
+            self.error = str(exc)
+            self._ready_event.set()
+            self._signal_error()
+
+    def _run_windows(self):
         try:
             pyaudio = _require_windows_backend()
 
@@ -269,3 +400,42 @@ class NativeAudioCapture:
             self.error = str(exc)
             self._ready_event.set()
             self._signal_error()
+
+    def _run_macos(self):
+        sd = _require_macos_backend()
+        devices = sd.query_devices()
+        if not (0 <= self.device_index < len(devices)):
+            raise RuntimeError(f"Audio device index {self.device_index} is not available on this Mac.")
+
+        device = devices[self.device_index]
+        device_name = str(device.get("name", ""))
+        stream, rate, channels, frames = self._open_stream_macos(sd, device)
+        try:
+            self.info = NativeCaptureInfo(
+                int(self.device_index),
+                device_name,
+                rate,
+                channels,
+            )
+            self._ready_event.set()
+
+            while not self._stop.is_set():
+                raw, _overflowed = stream.read(frames)
+                self._enqueue(pcm16_to_mono_16k(raw, channels, rate, 16000))
+        except Exception as exc:
+            if self._ready_event.is_set() and not self._stop.is_set():
+                # The stream opened but stopped delivering data. On macOS this
+                # usually means microphone (audio capture) access was denied,
+                # even for virtual devices such as BlackHole.
+                raise RuntimeError(
+                    f"Audio input '{device_name}' stopped delivering data ({exc}). "
+                    "macOS requires microphone access for audio capture, including virtual devices: "
+                    "allow it in System Settings → Privacy & Security → Microphone for the app that "
+                    "runs ALT (e.g. Terminal), then start listening again."
+                ) from exc
+            raise
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass

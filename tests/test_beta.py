@@ -106,12 +106,27 @@ def test_mlx_whisper_model_repositories_are_mapped():
 
 def test_audio_source_options_follow_platform(monkeypatch):
     monkeypatch.setattr(main.sys, "platform", "darwin")
+    monkeypatch.setattr(main, "_sounddevice_available", lambda: False)
     assert main.supported_audio_sources() == ["microphone", "browser_system", "browser_mix"]
+
+    monkeypatch.setattr(main, "_sounddevice_available", lambda: True)
+    assert main.supported_audio_sources() == [
+        "microphone", "browser_system", "browser_mix", "native_system", "native_microphone"
+    ]
 
     monkeypatch.setattr(main.sys, "platform", "win32")
     assert main.supported_audio_sources() == [
         "microphone", "browser_system", "browser_mix", "native_system", "native_microphone"
     ]
+
+
+def test_macos_virtual_device_classification():
+    from app.native_capture import _is_virtual_input_device
+
+    assert _is_virtual_input_device("BlackHole 16ch")
+    assert _is_virtual_input_device("ZoomAudioDevice")
+    assert not _is_virtual_input_device("MacBook Pro Microphone")
+    assert not _is_virtual_input_device("External Headset")
 
 
 def test_floating_window_bounds():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import logging
 import platform
@@ -57,9 +58,20 @@ async def system_capabilities():
     }
 
 
+def _sounddevice_available() -> bool:
+    try:
+        return importlib.util.find_spec("sounddevice") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def supported_audio_sources() -> list[str]:
     audio_sources = ["microphone", "browser_system", "browser_mix"]
     if sys.platform == "win32":
+        audio_sources.extend(["native_system", "native_microphone"])
+    elif sys.platform == "darwin" and _sounddevice_available():
+        # macOS captures system audio through virtual audio devices
+        # (e.g. BlackHole) that appear as regular CoreAudio inputs.
         audio_sources.extend(["native_system", "native_microphone"])
     return audio_sources
 

@@ -18,6 +18,7 @@ Main features:
 - OpenAI-compatible ASR for services such as llama.cpp, vLLM, LM Studio, and LocalAI
 - Browser microphone, tab / screen audio, and system-audio + microphone mixing
 - Windows WASAPI loopback and native microphone capture
+- macOS system-audio capture through virtual devices such as BlackHole (for Zoom, WebEx and other desktop apps), plus native microphone capture
 - Audio and video file transcription and translation
 - Experimental bilingual floating subtitle window for Zoom, WebEx, browser classes, or presentations
 - **Defense Q&A (Experimental):** select a viva question from the live transcript/translation and send it to Codex CLI, which searches local thesis materials and returns a concise spoken answer; includes automatic Codex model discovery, model-specific reasoning levels, layered system/user prompts, persistent Q&A history, and follow-up context
@@ -95,6 +96,17 @@ http://127.0.0.1:8765
 ```
 
 If the launcher reports that Python is not running as `arm64`, install a native Apple silicon Python, remove the project `.venv/`, and run the launcher again.
+
+#### Capturing audio from Zoom and other desktop apps (macOS)
+
+Browsers cannot capture audio from other applications directly. On macOS, ALT captures system audio through a free virtual audio device such as [BlackHole](https://github.com/ExistentialAudio/BlackHole):
+
+1. Install BlackHole: `brew install --cask blackhole-2ch`.
+2. Open **Audio MIDI Setup** → click `+` at the bottom left → **Create Multi-Output Device**, tick **Built-in Output** and **BlackHole 2ch**, and enable **Drift Correction** for Built-in Output.
+3. Set the system output (or Zoom's speaker) to that Multi-Output Device: you keep hearing audio normally while it is also fed into BlackHole.
+4. In ALT's **Live** workspace, choose **macOS system audio** as the audio source, pick BlackHole as the device, and click **Start listening**.
+
+The first time you start listening, macOS may ask for microphone permission — allow it under **System Settings → Privacy & Security → Microphone**, then start again. To also transcribe your own voice, create an **Aggregate Device** combining Built-in Input with BlackHole in Audio MIDI Setup and select it as the capture device.
 
 ### Linux / Intel Mac
 

@@ -18,6 +18,7 @@ Academic Live Translator 是一个本地优先的实时语音转录、翻译与�
 - 支持 OpenAI-compatible ASR，可连接 llama.cpp、vLLM、LM Studio、LocalAI 等服务
 - 浏览器麦克风、标签页 / 屏幕音频、系统音频 + 麦克风混合
 - Windows WASAPI 系统音频回环与原生麦克风捕捉
+- macOS 虚拟声卡系统音频采集（BlackHole 等，适用于 Zoom、WebEx 等桌面应用）与原生麦克风捕捉
 - 音频 / 视频文件转录与翻译
 - 实验性双语悬浮字幕窗，可覆盖 Zoom、WebEx、网页课程或演示文稿
 - **Defense Q&A（Experimental）**：从实时原文/翻译中选择答辩问题，交给 Codex CLI 检索本地论文资料并生成可直接参考的口头回答；支持自动模型发现、模型对应推理强度、系统/用户 Prompt 分层、Q&A 本地持久化与追问上下文
@@ -93,6 +94,17 @@ http://127.0.0.1:8765
 ```
 
 如果提示 Python 架构不是 `arm64`，请安装原生 Apple silicon Python，删除项目中的 `.venv/` 后重新运行启动脚本。
+
+#### 捕捉 Zoom 等桌面应用的音频（macOS）
+
+浏览器无法直接捕捉其他应用的音频。macOS 上 ALT 通过免费虚拟声卡（如 [BlackHole](https://github.com/ExistentialAudio/BlackHole)）采集系统音频：
+
+1. 安装 BlackHole：`brew install --cask blackhole-2ch`。
+2. 打开「音频 MIDI 设置」→ 左下角 `+` →「创建多输出设备」，勾选「内置输出」和「BlackHole 2ch」，并为「内置输出」打开「漂移校正」。
+3. 将系统输出（或 Zoom 的扬声器）设置为该多输出设备：你仍能正常听到声音，同时音频会一路送入 BlackHole。
+4. 在 ALT **实时** 页面的音频来源中选择 **macOS 系统音频**，设备选择 BlackHole，点击 **开始监听**。
+
+首次监听时 macOS 可能弹出麦克风权限请求，请在「系统设置 → 隐私与安全性 → 麦克风」中允许后重新开始。若还需要转录自己的声音，可在音频 MIDI 设置中创建「聚合设备」，合并内置输入与 BlackHole 后将其选为采集设备。
 
 ### Linux / Intel Mac
 
