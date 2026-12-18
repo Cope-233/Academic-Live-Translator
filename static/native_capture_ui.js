@@ -464,6 +464,10 @@
     ws.onclose = null;
   };
 
+  // Device indices can shift when the audio system reconfigures (e.g. after
+  // creating a Multi-Output device); refresh the list whenever the source changes.
+  $('audioSource').onchange = async () => { await loadDevices(); };
+
   const baseToggleFloatingWindow = toggleFloatingWindow;
   const toggleFloatingWindowBeta08 = async () => {
     await baseToggleFloatingWindow();

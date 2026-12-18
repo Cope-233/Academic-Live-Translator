@@ -338,6 +338,7 @@ class NativeAudioCapture:
 
         for rate, channels in _capture_candidates(shaped, self.loopback):
             attempted.append(f"{rate}Hz/{channels}ch")
+            stream = None
             try:
                 frames = max(256, int(rate * 0.08))
                 stream = sd.RawInputStream(
@@ -347,13 +348,23 @@ class NativeAudioCapture:
                     dtype="int16",
                     device=int(self.device_index),
                 )
+                # The constructor can "succeed" while the IO is already dead
+                # (device locked into another format by an aggregate/multi-output
+                # device, or audio access blocked). Only accept a live stream.
+                if not stream.active:
+                    raise RuntimeError("stream opened but is not active")
                 return stream, rate, channels, frames
             except Exception as exc:
                 last_error = exc
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
 
         details = ", ".join(attempted)
         raise RuntimeError(
-            f"Unable to open input '{shaped['name']}'. "
+            f"Unable to open a working input format for '{shaped['name']}'. "
             f"Tried {details}. Last error: {last_error}"
         )
 
@@ -409,6 +420,7 @@ class NativeAudioCapture:
 
         device = devices[self.device_index]
         device_name = str(device.get("name", ""))
+        chunks = 0
         stream, rate, channels, frames = self._open_stream_macos(sd, device)
         try:
             self.info = NativeCaptureInfo(
@@ -421,17 +433,24 @@ class NativeAudioCapture:
 
             while not self._stop.is_set():
                 raw, _overflowed = stream.read(frames)
+                chunks += 1
                 self._enqueue(pcm16_to_mono_16k(raw, channels, rate, 16000))
         except Exception as exc:
             if self._ready_event.is_set() and not self._stop.is_set():
-                # The stream opened but stopped delivering data. On macOS this
-                # usually means microphone (audio capture) access was denied,
-                # even for virtual devices such as BlackHole.
+                if chunks == 0:
+                    # The stream opened but never delivered data. On macOS this
+                    # usually means microphone (audio capture) access was denied,
+                    # even for virtual devices such as BlackHole.
+                    raise RuntimeError(
+                        f"Audio input '{device_name}' stopped delivering data ({exc}). "
+                        "macOS requires microphone access for audio capture, including virtual devices: "
+                        "allow it in System Settings → Privacy & Security → Microphone for the app that "
+                        "runs ALT (e.g. Terminal), then start listening again."
+                    ) from exc
                 raise RuntimeError(
-                    f"Audio input '{device_name}' stopped delivering data ({exc}). "
-                    "macOS requires microphone access for audio capture, including virtual devices: "
-                    "allow it in System Settings → Privacy & Security → Microphone for the app that "
-                    "runs ALT (e.g. Terminal), then start listening again."
+                    f"Audio input '{device_name}' was interrupted after {chunks} audio blocks ({exc}). "
+                    "The audio device was probably reconfigured while listening — for example the output "
+                    "device or a Multi-Output/Aggregate device changed. Click stop, then start listening again."
                 ) from exc
             raise
         finally:
